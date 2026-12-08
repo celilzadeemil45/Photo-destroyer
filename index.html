@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photo destroyer</title>
+    <style>
+        body {
+            background-color: #121212;
+            color: #ffffff;
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 15px;
+            margin: 0;
+        }
+        h2 {
+            margin-bottom: 10px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 12px;
+            align-items: center;
+        }
+        button, select, input[type="file"] {
+            background-color: #1e272e;
+            color: #ffffff;
+            border: 1px solid #00a8ff;
+            padding: 8px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        button.primary {
+            background-color: #00a8ff;
+            font-weight: bold;
+        }
+        button.rewind {
+            background-color: #8c7ae6;
+            border-color: #8c7ae6;
+            font-weight: bold;
+        }
+        button.danger {
+            background-color: #e84118;
+            border-color: #e84118;
+            font-weight: bold;
+        }
+        button:hover {
+            opacity: 0.9;
+        }
+        .hint {
+            font-size: 13px;
+            color: #a4b0be;
+            margin-bottom: 8px;
+        }
+        .stats {
+            font-size: 15px;
+            margin-bottom: 10px;
+            color: #00a8ff;
+            font-weight: bold;
+        }
+        canvas {
+            border: 2px solid #00a8ff;
+            background-color: #1e1e1e;
+            cursor: crosshair;
+            max-width: 100%;
+            height: auto;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Photo destroyer</h2>
+    <div class="hint" id="modeHint">Осыпание: зажми мышку или палец и проведи по картинке</div>
+
+    <div class="controls">
+        <input type="file" id="upload" accept="image/*">
+
+        <select id="weaponSelect" title="Выбор оружия">
+            <option value="crumble" selected>Осыпание</option>
+            <option value="laser">Лазер</option>
+            <option value="blackhole">Чёрная дыра</option>
+        </select>
+
+        <select id="sizeSelect" title="Размер осколков">
+            <option value="16" selected>16px</option>
+            <option value="24">24px</option>
+        </select>
+
+        <button class="danger" id="boomBtn">Взорвать всё</button>
+        <button class="rewind" id="rewindBtn">Собрать плавно</button>
+        <button class="primary" id="resetBtn">Мгновенный сброс</button>
+    </div>
+
+    <div class="stats" id="stats">Готово к разрушению! Зажми и проведи по баннеру или загрузи своё фото</div>
+
+    <canvas id="canvas" width="960" height="600"></canvas>
+
+    <script>
+        const upload = document.getElementById('upload');
+        const weaponSelect = document.getElementById('weaponSelect');
+        const modeHint = document.getElementById('modeHint');
+        const sizeSelect = document.getElementById('sizeSelect');
+        const boomBtn = document.getElementById('boomBtn');
+        const rewindBtn = document.getElementById('rewindBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const stats = document.getElementById('stats');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        const sourceCanvas = document.createElement('canvas');
+        sourceCanvas.width = canvas.width;
+        sourceCanvas.height = canvas.height;
+        const sourceCtx = sourceCanvas.getContext('2d');
+
+        let pieces = [];
+        let sparks = [];
+        let currentImg = null;
+        let size = Number(sizeSelect.value);
+
+        let toolMode = weaponSelect.value;
+        let isPointerDown = false;
+        let isBlackHoleActive = false;
+        let isRewinding = false;
+        let pointerX = 0;
+        let pointerY = 0;
+        let holeX = 0;
+        let holeY = 0;
+        let lastStatsTime = 0;
+
+        function updateWeaponHint() {
+            if (toolMode === 'crumble') {
+                modeHint.textContent = 'Осыпание: зажми мышку или палец и проведи по картинке';
+            } else if (toolMode === 'laser') {
+                modeHint.textContent = 'Лазер: зажми мышку или палец для огненного следа и мощного разброса';
+            } else {
+                modeHint.textContent = 'Чёрная дыра: зажми и води для воронки, отпусти для взрыва';
+            }
+        }
+
+        weaponSelect.addEventListener('change', function() {
+            toolMode = weaponSelect.value;
+            isBlackHoleActive = false;
+            isPointerDown = false;
+            updateWeaponHint();
+        });
+
+        function drawDemoBanner(targetCtx) {
+            const grad = targetCtx.createLinearGradient(0, 0, canvas.width, canvas.height);
+            grad.addColorStop(0, '#0f2027');
+            grad.addColorStop(0.5, '#203a43');
+            grad.addColorStop(1, '#2c5364');
+            targetCtx.fillStyle = grad;
+            targetCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+            targetCtx.strokeStyle = 'rgba(0, 168, 255, 0.15)';
+            targetCtx.lineWidth = 1;
+            for (let i = 0; i < canvas.width; i += 48) {
+                targetCtx.beginPath();
+                targetCtx.moveTo(i, 0);
+                targetCtx.lineTo(i, canvas.height);
+                targetCtx.stroke();
+            }
+            for (let j = 0; j < canvas.height; j += 48) {
+                targetCtx.beginPath();
+                targetCtx.moveTo(0, j);
+                targetCtx.lineTo(canvas.width, j);
+                targetCtx.stroke();
+            }
+
+            targetCtx.strokeStyle = '#00a8ff';
+            targetCtx.lineWidth = 4;
+            targetCtx.strokeRect(48, 48, canvas.width - 96, canvas.height - 96);
+
+            targetCtx.fillStyle = '#ffffff';
+            targetCtx.font = 'bold 54px Arial, sans-serif';
+            targetCtx.textAlign = 'center';
+            targetCtx.fillText('РАЗРУШЬ МЕНЯ!', canvas.width / 2, canvas.height / 2 - 18);
+
+            targetCtx.fillStyle = '#00a8ff';
+            targetCtx.font = '22px Arial, sans-serif';
+            targetCtx.fillText('Выбери оружие сверху, зажми и проведи по экрану или загрузи фото', canvas.width / 2, canvas.height / 2 + 34);
+        }
+
+        upload.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const img = new Image();
+            img.onload = function() {
+                currentImg = img;
+                initScene();
+            };
+            img.src = URL.createObjectURL(file);
+        });
+
+        sizeSelect.addEventListener('change', function() {
+            size = Number(sizeSelect.value);
+            initScene();
+        });
+
+        resetBtn.addEventListener('click', function() {
+            initScene();
+        });
+
+        rewindBtn.addEventListener('click', function() {
+            isBlackHoleActive = false;
+            isPointerDown = false;
+            isRewinding = true;
+        });
+
+        boomBtn.addEventListener('click', function() {
+            isRewinding = false;
+            isBlackHoleActive = false;
+            isPointerDown = false;
+            for (let p of pieces) {
+                p.broken = true;
+                p.vx = (Math.random() - 0.5) * 28;
+                p.vy = (Math.random() - 0.9) * 25;
+                p.vAngle = (Math.random() - 0.5) * 0.45;
+            }
+            updateStats();
+        });
+
+        function initScene() {
+            isRewinding = false;
+            isBlackHoleActive = false;
+            isPointerDown = false;
+            pieces = [];
+            sparks = [];
+
+            sourceCtx.clearRect(0, 0, canvas.width, canvas.height);
+            if (currentImg) {
+                sourceCtx.drawImage(currentImg, 0, 0, canvas.width, canvas.height);
+            } else {
+                drawDemoBanner(sourceCtx);
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(sourceCanvas, 0, 0);
+
+            for (let y = 0; y < canvas.height; y += size) {
+                for (let x = 0; x < canvas.width; x += size) {
+                    pieces.push({
+                        x: x,
+                        y: y,
+                        originX: x,
+                        originY: y,
+                        vx: 0,
+                        vy: 0,
+                        angle: 0,
+                        vAngle: 0,
+                        broken: false
+                    });
+                }
+            }
+            updateStats();
+        }
+
+        function getCanvasCoords(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return {
+                x: (clientX - rect.left) * scaleX,
+                y: (clientY - rect.top) * scaleY
+            };
+        }
+
+        function spawnSparks(x, y) {
+            const maxSparks = size <= 16 ? 85 : 140;
+            const count = size <= 16 ? 2 : 3;
+            if (sparks.length > maxSparks) return;
+            const colors = ['#ff4757', '#ff7f50', '#ffa502', '#ff6b81'];
+            for (let i = 0; i < count; i++) {
+                sparks.push({
+                    x: x + (Math.random() - 0.5) * 14,
+                    y: y + (Math.random() - 0.5) * 14,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.7) * 8,
+                    radius: 2.5 + Math.random() * 3,
+                    life: 14 + Math.floor(Math.random() * 8),
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+        }
+
+        function destroyAt(targetX, targetY, radius, power, spinPower) {
+            isRewinding = false;
+            const rSq = radius * radius;
+            for (let p of pieces) {
+                const dx = (p.x + size / 2) - targetX;
+                const dy = (p.y + size / 2) - targetY;
+                const distSq = dx * dx + dy * dy;
+
+                if (distSq < rSq && distSq > 0) {
+                    const dist = Math.sqrt(distSq);
+                    p.broken = true;
+                    p.vx = (dx / dist) * power + (Math.random() - 0.5) * 8;
+                    p.vy = (dy / dist) * power - 7;
+                    p.vAngle = (Math.random() - 0.5) * spinPower;
+                }
+            }
+        }
+
+        function applyActiveTool(x, y) {
+            pointerX = x;
+            pointerY = y;
+
+            if (toolMode === 'blackhole') {
+                holeX = x;
+                holeY = y;
+            } else if (toolMode === 'laser') {
+                destroyAt(x, y, 70, 18, 0.55);
+                spawnSparks(x, y);
+            } else {
+                destroyAt(x, y, 52, 11, 0.35);
+            }
+        }
+
+        function releaseBlackHole() {
+            if (!isBlackHoleActive) return;
+            isBlackHoleActive = false;
+
+            const rSq = 240 * 240;
+            for (let p of pieces) {
+                const dx = (p.x + size / 2) - holeX;
+                const dy = (p.y + size / 2) - holeY;
+                const distSq = dx * dx + dy * dy;
+
+                if (distSq < rSq && distSq > 0) {
+                    const dist = Math.sqrt(distSq);
+                    p.broken = true;
+                    p.vx = (dx / dist) * 26 + (Math.random() - 0.5) * 8;
+                    p.vy = (dy / dist) * 26 - 7;
+                    p.vAngle = (Math.random() - 0.5) * 0.45;
+                }
+            }
+        }
+
+        // --- УПРАВЛЕНИЕ МЫШКОЙ ---
+        canvas.addEventListener('mousedown', function(e) {
+            if (e.button !== 0) return;
+            isPointerDown = true;
+            const pos = getCanvasCoords(e.clientX, e.clientY);
+            pointerX = pos.x;
+            pointerY = pos.y;
+
+            if (toolMode === 'blackhole') {
+                isRewinding = false;
+                isBlackHoleActive = true;
+                holeX = pos.x;
+                holeY = pos.y;
+            } else {
+                applyActiveTool(pos.x, pos.y);
+            }
+        });
+
+        canvas.addEventListener('mousemove', function(e) {
+            const pos = getCanvasCoords(e.clientX, e.clientY);
+            pointerX = pos.x;
+            pointerY = pos.y;
+
+            if (toolMode === 'blackhole') {
+                if (isBlackHoleActive) {
+                    holeX = pos.x;
+                    holeY = pos.y;
+                }
+            } else if (isPointerDown) {
+                applyActiveTool(pos.x, pos.y);
+            }
+        });
+
+        window.addEventListener('mouseup', function() {
+            isPointerDown = false;
+            releaseBlackHole();
+        });
+
+        // --- УПРАВЛЕНИЕ ПАЛЬЦЕМ (ТЕЛЕФОН / ПЛАНШЕТ) ---
+        canvas.addEventListener('touchstart', function(e) {
+            const touch = e.touches[0];
+            const pos = getCanvasCoords(touch.clientX, touch.clientY);
+            isPointerDown = true;
+            pointerX = pos.x;
+            pointerY = pos.y;
+
+            if (toolMode === 'blackhole') {
+                isRewinding = false;
+                isBlackHoleActive = true;
+                holeX = pos.x;
+                holeY = pos.y;
+            } else {
+                applyActiveTool(pos.x, pos.y);
+            }
+        });
+
+        canvas.addEventListener('touchmove', function(e) {
+            const touch = e.touches[0];
+            const pos = getCanvasCoords(touch.clientX, touch.clientY);
+            pointerX = pos.x;
+            pointerY = pos.y;
+
+            if (toolMode === 'blackhole') {
+                if (isBlackHoleActive) {
+                    holeX = pos.x;
+                    holeY = pos.y;
+                }
+            } else if (isPointerDown) {
+                applyActiveTool(pos.x, pos.y);
+            }
+        });
+
+        window.addEventListener('touchend', function() {
+            isPointerDown = false;
+            releaseBlackHole();
+        });
+
+        function updateStats() {
+            if (pieces.length === 0) return;
+            let brokenCount = 0;
+            for (let p of pieces) {
+                if (p.broken) brokenCount++;
+            }
+            const percent = Math.round((brokenCount / pieces.length) * 100);
+            stats.textContent = `Разрушено: ${percent}% (${brokenCount} из ${pieces.length} осколков)`;
+        }
+
+        function drawPiece(p) {
+            if (Math.abs(p.angle) < 0.01) {
+                ctx.drawImage(
+                    sourceCanvas,
+                    p.originX, p.originY, size, size,
+                    p.x, p.y, size, size
+                );
+                return;
+            }
+
+            const cx = p.x + size / 2;
+            const cy = p.y + size / 2;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(p.angle);
+            ctx.drawImage(
+                sourceCanvas,
+                p.originX, p.originY, size, size,
+                -size / 2, -size / 2, size, size
+            );
+            ctx.restore();
+        }
+
+        function animate(now) {
+            if (pieces.length > 0) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                let stillMoving = false;
+                const holeRSq = 240 * 240;
+
+                for (let p of pieces) {
+                    if (isRewinding && p.broken) {
+                        const dx = p.originX - p.x;
+                        const dy = p.originY - p.y;
+                        const distSq = dx * dx + dy * dy;
+
+                        if (distSq < 4 && Math.abs(p.angle) < 0.02) {
+                            p.x = p.originX;
+                            p.y = p.originY;
+                            p.vx = 0;
+                            p.vy = 0;
+                            p.angle = 0;
+                            p.vAngle = 0;
+                            p.broken = false;
+                        } else {
+                            p.x += dx * 0.2;
+                            p.y += dy * 0.2;
+                            p.angle *= 0.82;
+                            stillMoving = true;
+                        }
+                    } else {
+                        if (isBlackHoleActive) {
+                            const dx = holeX - (p.x + size / 2);
+                            const dy = holeY - (p.y + size / 2);
+                            const distSq = dx * dx + dy * dy;
+
+                            if (distSq < holeRSq && distSq > 25) {
+                                const dist = Math.sqrt(distSq);
+                                p.broken = true;
+                                p.vx = p.vx * 0.85 + (dx / dist) * 3.2 - (dy / dist) * 1.8;
+                                p.vy = p.vy * 0.85 + (dy / dist) * 3.2 + (dx / dist) * 1.8;
+                                p.vAngle += 0.03;
+                            }
+                        }
+
+                        if (p.broken) {
+                            p.x += p.vx;
+                            p.y += p.vy;
+                            p.angle += p.vAngle;
+                            if (!isBlackHoleActive) {
+                                p.vy += 0.6;
+                            }
+                        }
+                    }
+                    drawPiece(p);
+                }
+
+                if (isRewinding && !stillMoving) {
+                    isRewinding = false;
+                }
+
+                for (let i = sparks.length - 1; i >= 0; i--) {
+                    const s = sparks[i];
+                    s.x += s.vx;
+                    s.y += s.vy;
+                    s.vy += 0.3;
+                    s.life--;
+
+                    if (s.life <= 0) {
+                        sparks.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.save();
+                    ctx.globalAlpha = Math.max(0, s.life / 22);
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = s.color;
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                if (toolMode === 'laser' && isPointerDown) {
+                    ctx.beginPath();
+                    ctx.arc(pointerX, pointerY, 18, 0, Math.PI * 2);
+                    ctx.strokeStyle = '#ff4757';
+                    ctx.lineWidth = 3;
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.moveTo(pointerX - 28, pointerY);
+                    ctx.lineTo(pointerX + 28, pointerY);
+                    ctx.moveTo(pointerX, pointerY - 28);
+                    ctx.lineTo(pointerX, pointerY + 28);
+                    ctx.strokeStyle = 'rgba(255, 71, 87, 0.85)';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+
+                if (isBlackHoleActive) {
+                    ctx.beginPath();
+                    ctx.arc(holeX, holeY, 26, 0, Math.PI * 2);
+                    ctx.fillStyle = '#000000';
+                    ctx.fill();
+                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = '#9b59b6';
+                    ctx.stroke();
+                }
+
+                if (!now || now - lastStatsTime > 120) {
+                    lastStatsTime = now || performance.now();
+                    updateStats();
+                }
+            }
+            requestAnimationFrame(animate);
+        }
+
+        initScene();
+        requestAnimationFrame(animate);
+    </script>
+
+</body>
+</html>
